@@ -21,15 +21,25 @@ class TripletLoss(nn.Module):
 
 def compute_eer(labels, scores):
     """
-    labels: 1D np.array, 0 = impostor comparison, 1 = genuine comparison
-    scores: 1D np.array
+    labels: 1D np.array, 0 = genuine comparison, 1 = impostor comparison
+    scores: 1D np.array (distances, higher means more likely impostor)
     """
-    fmr, tmr, thresholds = roc_curve(labels, scores, pos_label=1)
-    fnmr = 1 - tmr
-    eer_index = np.nanargmin(np.abs((fnmr - fmr)))
+    fpr, tpr, thresholds = roc_curve(labels, scores, pos_label=1)
+    frr = fpr  # False Rejection Rate = falsely predicting impostor (positive) for genuine (negative)
+    far = 1 - tpr  # False Acceptance Rate = falsely predicting genuine (negative) for impostor (positive)
+    
+    eer_index = np.nanargmin(np.abs((far - frr)))
     eer_threshold = thresholds[eer_index]
-    eer = np.mean((fmr[eer_index], fnmr[eer_index]))
-    return eer, eer_threshold
+    eer = np.mean((frr[eer_index], far[eer_index]))
+    
+    # Calculate FAR @ 1% FRR and FRR @ 1% FAR
+    frr_1_index = np.nanargmin(np.abs(frr - 0.01))
+    far_at_1_frr = far[frr_1_index]
+    
+    far_1_index = np.nanargmin(np.abs(far - 0.01))
+    frr_at_1_far = frr[far_1_index]
+    
+    return eer, eer_threshold, far_at_1_frr, frr_at_1_far
 
 
 class KeystrokeSessionTriplet():

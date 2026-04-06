@@ -4,11 +4,14 @@ from utils.misc import KeystrokeSessionTriplet, compute_eer
 from torch.utils.data import DataLoader
 from torch.autograd import Variable
 import os
+import json
+import time
 from utils.train_config import configs
 from utils.test_config import test_configs
 from model.Model import HARTrans
 from sklearn.metrics.pairwise import euclidean_distances
 
+start_time = time.time()
 
 device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
 
@@ -60,14 +63,47 @@ impostor_distances = np.ravel(np.load(test_configs.results_dir + 'impostor_dista
 
 labels = np.array([0 for x in genuine_distances] + [1 for x in impostor_distances])
 scores = np.concatenate((genuine_distances, impostor_distances))
-eer = np.round(100*compute_eer(labels, scores)[0], 2)
-print("Global EER (%):", eer)
+eer, _, global_far_1, global_frr_1 = compute_eer(labels, scores)
+print("Global EER (%):", np.round(100*eer, 2))
 
 eers_per_user = []
+far_1_per_user = []
+frr_1_per_user = []
+
 for user in range(test_configs.num_test_subjects):
-    scores = np.concatenate((np.ravel(genuine_distances[user * test_configs.test_samples:test_configs.test_samples * (user + 1)]), np.ravel(impostor_distances[user * (test_configs.num_test_subjects-1):(test_configs.num_test_subjects-1) * (user + 1)])))
-    labels = np.array([0 for x in np.ravel(genuine_distances[user * test_configs.test_samples:test_configs.test_samples * (user + 1)])] + [1 for x in np.ravel(impostor_distances[user * (test_configs.num_test_subjects-1):(test_configs.num_test_subjects-1) * (user + 1)])])
-    eer = np.round(100*compute_eer(labels, scores)[0], 2)
-    eers_per_user.append(eer)
+    user_scores = np.concatenate((np.ravel(genuine_distances[user * test_configs.test_samples:test_configs.test_samples * (user + 1)]), np.ravel(impostor_distances[user * (test_configs.num_test_subjects-1):(test_configs.num_test_subjects-1) * (user + 1)])))
+    user_labels = np.array([0 for x in np.ravel(genuine_distances[user * test_configs.test_samples:test_configs.test_samples * (user + 1)])] + [1 for x in np.ravel(impostor_distances[user * (test_configs.num_test_subjects-1):(test_configs.num_test_subjects-1) * (user + 1)])])
+    
+    u_eer, _, u_far_1, u_frr_1 = compute_eer(user_labels, user_scores)
+    
+    eers_per_user.append(u_eer)
+    far_1_per_user.append(u_far_1)
+    frr_1_per_user.append(u_frr_1)
+
+runtime_seconds = time.time() - start_time
+
+results = {
+    str(test_configs.enrolment_samples): {
+        "E{}".format(test_configs.enrolment_samples): {
+            "avg_eer": float(np.mean(eers_per_user)),
+            "std_eer": float(np.std(eers_per_user)),
+            "median_eer": float(np.median(eers_per_user)),
+            "worst_eer": float(np.max(eers_per_user)),
+            "best_eer": float(np.min(eers_per_user)),
+            "avg_far_1": float(np.mean(far_1_per_user)),
+            "avg_frr_1": float(np.mean(frr_1_per_user)),
+            "n_users": test_configs.num_test_subjects,
+            "config": "E{}_{}".format(test_configs.enrolment_samples, test_configs.db),
+            "E": test_configs.enrolment_samples,
+            "runtime_seconds": runtime_seconds
+        }
+    }
+}
+
 mean_eer_per_user = np.mean(eers_per_user)
-print("Mean Per-Subject EER (%):", mean_eer_per_user)
+print("Mean Per-Subject EER (%):", np.round(100*mean_eer_per_user, 2))
+
+output_path = os.path.join(test_configs.results_dir, "evaluation_results.json")
+with open(output_path, "w") as f:
+    json.dump(results, f, indent=4)
+print(f"Metrics saved to {output_path}")
