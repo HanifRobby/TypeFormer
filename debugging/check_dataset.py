@@ -5,6 +5,8 @@ from typing import Dict, Iterable, List, Tuple
 
 import numpy as np
 
+SCRIPT_DIR = Path(__file__).resolve().parent
+
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Audit generated Aalto preprocessed dataset (.npy).")
@@ -39,6 +41,19 @@ def _to_py_number(value):
     if isinstance(value, (np.generic,)):
         return value.item()
     return value
+
+
+def _resolve_existing_path(path_str: str):
+    candidate = Path(path_str)
+    if candidate.is_absolute():
+        return candidate if candidate.exists() else None
+
+    search_roots = [Path.cwd(), SCRIPT_DIR, SCRIPT_DIR.parent]
+    for root in search_roots:
+        resolved = (root / candidate).resolve()
+        if resolved.exists():
+            return resolved
+    return None
 
 
 def _safe_stats(values: List[float]) -> Dict[str, float]:
@@ -259,9 +274,12 @@ def print_summary(report: Dict, max_problem_users: int) -> None:
 
 def main():
     args = parse_args()
-    dataset_path = Path(args.dataset)
-    if not dataset_path.exists():
-        raise FileNotFoundError(f"Dataset file not found: {dataset_path}")
+    dataset_path = _resolve_existing_path(args.dataset)
+    if dataset_path is None:
+        raise FileNotFoundError(
+            f"Dataset file not found: {args.dataset}. "
+            f"Tried relative to: {Path.cwd()}, {SCRIPT_DIR}, and {SCRIPT_DIR.parent}"
+        )
 
     dataset = load_dataset(dataset_path)
     report = audit_dataset(dataset, outlier_z_threshold=args.outlier_z_threshold)
@@ -269,6 +287,8 @@ def main():
 
     if args.output_json:
         out_path = Path(args.output_json)
+        if not out_path.is_absolute():
+            out_path = (SCRIPT_DIR / out_path).resolve()
         out_path.parent.mkdir(parents=True, exist_ok=True)
         with open(out_path, "w", encoding="utf-8") as f:
             json.dump(report, f, indent=2, ensure_ascii=False, default=_to_py_number)
